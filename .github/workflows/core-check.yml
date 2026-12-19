@@ -1,0 +1,137 @@
+name: Core Check
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      core_kind:
+        description: Core to build and check
+        type: choice
+        options:
+          - concord
+          - mihomo
+        default: concord
+      core_repo:
+        description: 'owner/repo; empty uses hi2shark/concord for concord or MetaCubeX/mihomo for mihomo'
+        type: string
+        default: ''
+      core_ref:
+        description: "Branch, tag, or commit of the core repository; empty uses the repository's default branch"
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-check-${{ github.workflow }}-${{ github.ref }}-${{ github.event.inputs.core_kind || 'concord' }}-${{ github.event.inputs.core_repo || 'default' }}-${{ github.event.inputs.core_ref || 'default' }}
+  cancel-in-progress: true
+
+jobs:
+  core-check:
+    name: Core Check (${{ github.event.inputs.core_kind || 'concord' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout panel
+        uses: actions/checkout@v6
+
+      - name: Resolve core settings
+        id: core
+        shell: bash
+        env:
+          INPUT_KIND: ${{ github.event.inputs.core_kind || 'concord' }}
+          INPUT_REPO: ${{ github.event.inputs.core_repo || '' }}
+          INPUT_REF: ${{ github.event.inputs.core_ref || '' }}
+        run: |
+          set -euo pipefail
+          case "$INPUT_KIND" in
+            concord) default_repo=hi2shark/concord ;;
+            mihomo) default_repo=MetaCubeX/mihomo ;;
+            *) echo "unsupported core_kind: $INPUT_KIND" >&2; exit 1 ;;
+          esac
+          repo=${INPUT_REPO:-$default_repo}
+          ref=$INPUT_REF
+          if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "core_repo must be owner/repo: $repo" >&2
+            exit 1
+          fi
+          if [[ "$ref" == *[[:space:]]* ]]; then
+            echo "core_ref contains whitespace" >&2
+            exit 1
+          fi
+          {
+            echo "kind=$INPUT_KIND"
+            echo "repo=$repo"
+            echo "ref=$ref"
+            echo "bin=core-bin/$INPUT_KIND"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout core default branch
+        if: steps.core.outputs.ref == ''
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ steps.core.outputs.repo }}
+          path: .core-src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout core ref
+        if: steps.core.outputs.ref != ''
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ steps.core.outputs.repo }}
+          ref: ${{ steps.core.outputs.ref }}
+          path: .core-src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Install panel dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build panel
+        run: pnpm build
+
+      - name: Set up Go
+        if: steps.core.outputs.kind == 'mihomo'
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache-dependency-path: .core-src/go.sum
+
+      - name: Build Concord core
+        if: steps.core.outputs.kind == 'concord'
+        working-directory: .core-src
+        run: cargo build --release --locked -p concord-desktop
+
+      - name: Build mihomo core
+        if: steps.core.outputs.kind == 'mihomo'
+        working-directory: .core-src
+        run: |
+          mkdir -p ../core-bin
+          go build -o ../core-bin/mihomo .
+
+      - name: Prepare Concord binary
+        if: steps.core.outputs.kind == 'concord'
+        run: |
+          mkdir -p core-bin
+          cp .core-src/target/release/concord core-bin/concord
+
+      - name: Run core check
+        env:
+          CORE_KIND: ${{ steps.core.outputs.kind }}
+          CORE_BIN: ${{ steps.core.outputs.bin }}
+        run: node test/core-check.mjs --kind "$CORE_KIND" --bin "$CORE_BIN"

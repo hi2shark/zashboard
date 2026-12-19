@@ -98,6 +98,40 @@ pnpm test:setup
 
 每个场景通过后打印一行 `✓`；断言失败时以非零退出码结束。
 
+## Concord 识别与能力开关：`pnpm test:concord`
+
+构建后运行，检查面板能否通过 `GET /` 的 `{"hello":"concord"}` 认出 Concord，并按它的 API 开合设置项：
+
+```bash
+pnpm build
+pnpm test:concord
+```
+
+脚本分别用 `core: 'concord'` 和默认 mihomo 的假后端打开 `#/settings?section=backend`，按 `data-setting-key` 断言：
+
+- Concord 显示核心链接，保留 reload/update configs、更新 Geo、flush DNS/fake-IP、TUN 与 allow-lan；
+- Concord 不显示核心升级、重启、端口编辑、核心更新检查，也不显示它没有的 TUN stack；
+- mihomo 的升级、重启、端口编辑、核心更新检查与 TUN stack 入口仍在。
+
+`mock-server.mjs` 的 `/version` 对两种核心都返回 mihomo 形状，因此测试同时覆盖了「识别不靠 `/version`」这一点。
+
+## 真实核心检查：`node test/core-check.mjs`
+
+用构建好的面板连接一个真实运行的 Clash API 核心，检查面板实际依赖的接口和页面：
+
+```bash
+pnpm build
+node test/core-check.mjs --kind concord --bin /path/to/concord
+node test/core-check.mjs --kind mihomo --bin /path/to/mihomo
+```
+
+`--kind` 可为 `concord` 或 `mihomo`。脚本会用 `test/fixtures/core-check.yaml` 生成临时配置，分配临时端口和测试 secret，启动传入的核心二进制，再起静态服务与 headless Chrome。它检查 `/version`、`/configs`、`/proxies`、`/providers/*`、`/rules`、`/connections` 的读取、`PUT /proxies/Selector` 的写入、代理页分组卡片、规则页内容，以及设置页的核心链接和能力开关（Concord 额外检查不支持的入口已隐藏）。脚本结束时会结束核心、关闭 Chrome 和静态服务并删除临时目录。
+
+两个 GitHub Actions 工作流分别复用这些脚本：
+
+- `panel-check.yml`：push `main`、指向 `main` 的 PR 和手动触发时跑类型检查、构建与上述假后端回归；
+- `core-check.yml`：手动触发时可指定 `core_kind`、`core_repo`、`core_ref` 从自定义核心仓构建后运行真实核心检查；`core_ref` 留空使用所选仓库的默认分支（push/PR 时同样如此）。
+
 ## 单独用假后端
 
 想用真浏览器手动点，可以只把假后端跑起来:
@@ -109,7 +143,7 @@ node test/mock-server.mjs --groups 150 --nodes 60 --conns 300 --port 9999
 然后 `pnpm dev`,在面板里添加后端 `http://127.0.0.1:9999`(密码留空)。
 
 它实现了面板会用到的那部分 Clash API:`/version` `/configs` `/proxies` `/providers/proxies`
-`/rules`,测速端点,以及 `/connections` `/traffic` `/memory` 三个 WebSocket。
+`/rules`、`/`（`hello`，默认为 mihomo）、测速端点,以及 `/connections` `/traffic` `/memory` 三个 WebSocket。
 另外有个 `/__mock/control`,`verify.mjs` 用它在运行时改测速端点的行为(固定延迟值、故意变慢),
 好采到「乐观写入」的中间态。
 
@@ -121,7 +155,11 @@ test/
   verify.mjs         行为冒烟
   collapse.mjs       折叠动画时序回归
   setup.mjs          设置页登录与自动连接回归
+  concord.mjs        Concord 识别与能力开关回归
+  core-check.mjs     真实核心的 API 与浏览器冒烟
   mock-server.mjs    假的 mihomo 后端(也可单独跑)
+  fixtures/
+    core-check.yaml  core-check 使用的临时 Clash 配置模板
   lib/
     harness.mjs      假后端 + 静态服务 + Chrome + 打开代理页,串成一件事
     cdp.mjs          够用就好的 CDP 客户端

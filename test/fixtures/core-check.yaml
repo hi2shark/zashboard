@@ -1,0 +1,38 @@
+mode: rule
+log-level: warning
+external-controller: 127.0.0.1:__PORT__
+secret: __SECRET__
+mixed-port: 0
+
+proxies:
+  - name: Core A
+    type: ss
+    server: 192.0.2.1
+    port: 8388
+    cipher: aes-128-gcm
+    password: test
+  - name: Core B
+    type: ss
+    server: 192.0.2.2
+    port: 8388
+    cipher: aes-128-gcm
+    password: test
+
+proxy-groups:
+  - name: Selector
+    type: select
+    proxies:
+      - Core A
+      - Core B
+      - DIRECT
+  - name: URLTest
+    type: url-test
+    proxies:
+      - Core A
+      - Core B
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+
+rules:
+  - DOMAIN-SUFFIX,example.com,Selector
+  - MATCH,DIRECT
