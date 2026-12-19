@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { sleep } from './cdp.mjs'
 
 const CANDIDATES = [
@@ -16,11 +16,23 @@ const CANDIDATES = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
 ].filter(Boolean)
 
+const resolveOnPath = (command) => {
+  for (const dir of (process.env.PATH || '').split(delimiter)) {
+    if (!dir) continue
+    const candidate = join(dir, command)
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
 const resolveChrome = () => {
   for (const candidate of CANDIDATES) {
-    // 带路径的候选要求文件真的在;裸命令名交给 PATH 解析,启动失败时再报错
-    if (!candidate.includes('/') && !candidate.includes('\\')) return candidate
-    if (existsSync(candidate)) return candidate
+    if (candidate.includes('/') || candidate.includes('\\')) {
+      if (existsSync(candidate)) return candidate
+      continue
+    }
+    const resolved = resolveOnPath(candidate)
+    if (resolved) return resolved
   }
 
   throw new Error(
@@ -31,6 +43,10 @@ const resolveChrome = () => {
 export const launchChrome = async ({ port = 9222, headless = true, args = [] } = {}) => {
   const binary = resolveChrome()
   const userDataDir = await mkdtemp(join(tmpdir(), 'zashboard-perf-'))
+  const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
+  const needsNoSandbox = process.env.CI || isRoot
+  let stderr = ''
+  let spawnError
   const child = spawn(
     binary,
     [
@@ -41,38 +57,66 @@ export const launchChrome = async ({ port = 9222, headless = true, args = [] } =
       '--no-default-browser-check',
       '--disable-gpu',
       '--disable-extensions',
+      needsNoSandbox ? '--no-sandbox' : '',
+      '--disable-dev-shm-usage',
       // 后台标签页会被降频,基准数据会失真
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
       ...args,
       'about:blank',
     ].filter(Boolean),
-    { stdio: 'ignore' },
+    { stdio: ['ignore', 'ignore', 'pipe'] },
   )
+  child.on('error', (error) => {
+    spawnError = error
+  })
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk) => {
+    stderr = `${stderr}${chunk}`.slice(-4000)
+  })
 
-  for (let i = 0; i < 100; i++) {
-    try {
-      await fetch(`http://127.0.0.1:${port}/json/version`)
-      return {
-        async close() {
-          // 等进程真的退出再删 user-data-dir,否则 Chrome 还在写文件,rmdir 会 ENOTEMPTY;
-          // 但进程可能已经自己没了,所以既要判断 exitCode,也要留个超时兜底,不能干等。
-          if (child.exitCode === null) {
-            const exited = new Promise((resolve) => child.once('exit', resolve))
+  const exited = () => child.exitCode !== null || child.signalCode !== null
+  let reason = `Chrome 起来了但 ${port} 端口的调试接口没响应`
+  const deadline = Date.now() + 30000
 
-            child.kill()
-            await Promise.race([exited, sleep(3000)])
-          }
-
-          await rm(userDataDir, { recursive: true, force: true }).catch(() => {})
-        },
-      }
-    } catch {
-      await sleep(100)
+  while (Date.now() < deadline) {
+    if (spawnError) {
+      reason = `Chrome 启动失败: ${spawnError.message}`
+      break
     }
+    if (exited()) {
+      reason = `Chrome 提前退出 (exit ${child.exitCode ?? child.signalCode})`
+      break
+    }
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+        signal: AbortSignal.timeout(1000),
+      })
+      if (response.ok) {
+        return {
+          async close() {
+            // 等进程真的退出再删 user-data-dir,否则 Chrome 还在写文件,rmdir 会 ENOTEMPTY;
+            // 但进程可能已经自己没了,所以既要判断退出状态,也要留个超时兜底,不能干等。
+            if (!exited()) {
+              const exitedProcess = new Promise((resolve) => child.once('exit', resolve))
+
+              child.kill()
+              await Promise.race([exitedProcess, sleep(3000)])
+            }
+
+            await rm(userDataDir, { recursive: true, force: true }).catch(() => {})
+          },
+        }
+      }
+    } catch {}
+
+    await sleep(100)
   }
 
   child.kill()
-  await rm(userDataDir, { recursive: true, force: true })
-  throw new Error(`Chrome 起来了但 ${port} 端口的调试接口没响应`)
+  if (!spawnError && !exited()) {
+    await Promise.race([new Promise((resolve) => child.once('exit', resolve)), sleep(3000)])
+  }
+  await rm(userDataDir, { recursive: true, force: true }).catch(() => {})
+  throw new Error(`${reason}${stderr.trim() ? `\nChrome stderr:\n${stderr.trim()}` : ''}`)
 }
