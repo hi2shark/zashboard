@@ -26,9 +26,10 @@ export type BackendProbe = {
 
 export const backendProbe = ref<BackendProbe | undefined>()
 
-const detectCore = (versionString: string): Core => {
-  if (/\bhonk\b/i.test(versionString)) return Core.Honk
+const detectCore = (versionString: string, hello: string): Core => {
   if (activeBackend.value?.type === 'dae') return Core.Dae
+  if (hello.trim().toLowerCase() === 'concord') return Core.Concord
+  if (/\bhonk\b/i.test(versionString)) return Core.Honk
   if (!versionString) return Core.Unknown
   return Core.Mihomo
 }
@@ -39,6 +40,8 @@ export const coreBrand = computed(() => {
       return { logo: HonkLogo, url: 'https://github.com/Glassyiris/honk' }
     case Core.Dae:
       return { logo: DaeLogo, url: 'https://github.com/daeuniverse/dae' }
+    case Core.Concord:
+      return { logo: '', url: 'https://github.com/concord-net/concord' }
     default:
       return {
         logo: MetacubexLogo,
@@ -90,8 +93,18 @@ const probeBackendVersion = async (backend: Backend) => {
 
   if (activeBackend.value?.uuid !== backend.uuid) return
 
+  let hello = ''
+
+  if (backend.type !== 'dae') {
+    const fetchHello = driver().system.fetchHello
+
+    hello = fetchHello ? await fetchHello().catch(() => '') : ''
+
+    if (activeBackend.value?.uuid !== backend.uuid) return
+  }
+
   version.value = versionString
-  core.value = detectCore(version.value)
+  core.value = detectCore(version.value, hello)
 
   if (backend.type === 'dae') {
     await fetchCapabilities()

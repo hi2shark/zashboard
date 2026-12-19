@@ -5,6 +5,7 @@ import {
   deleteStorageAPI,
   disconnectAllClashAPI,
   disconnectClashByIdAPI,
+  fetchClashHelloAPI,
   fetchClashVersion,
   fetchHonkStatsAPI,
   fetchProxiesAPI,
@@ -158,6 +159,7 @@ export const clashDriver: Driver = {
   system: {
     probe: (backend, timeout, signal) => probeClashChannel(backend, timeout, signal),
     fetchVersion: async () => (await fetchClashVersion()).data?.version || '',
+    fetchHello: async () => (await fetchClashHelloAPI()).data?.hello || '',
     upgradeCore: (channel) => done(upgradeCoreAPI(channel)),
     restartCore: () => done(restartCoreAPI()),
     upgradeUI: () => done(upgradeUIAPI()),

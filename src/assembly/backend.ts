@@ -5,6 +5,7 @@ import { daeCapabilities } from './capabilities'
 
 export enum Core {
   Mihomo = 'mihomo',
+  Concord = 'concord',
   Honk = 'honk',
   Dae = 'dae',
   Unknown = 'unknown',
@@ -35,6 +36,7 @@ export type Cap =
   | 'independentLatency'
   | 'coreUpdateCheck'
   | 'configPatch'
+  | 'configPorts'
   | 'traceLogLevel'
   | 'silentLogLevel'
   | 'runtimeStats'
@@ -84,6 +86,7 @@ const clashCaps = computed<Caps>(() => {
     independentLatency: mihomoOrForkCore,
     coreUpdateCheck: mihomo,
     configPatch: mihomo,
+    configPorts: mihomoOrForkCore,
 
     traceLogLevel: honk,
     silentLogLevel: mihomo,
@@ -102,6 +105,16 @@ const clashCaps = computed<Caps>(() => {
     nodeLatencyTest: true,
   }
 })
+
+// The Clash API has no host-owned flag; these follow a standalone `concord run`.
+const concordCaps = computed<Caps>(() => ({
+  ...clashCaps.value,
+  reloadConfigs: true,
+  updateConfigs: true,
+  updateGeoDatabase: true,
+  configPatch: true,
+  silentLogLevel: true,
+}))
 
 const daeCaps = computed<Caps>(() => {
   const resources = daeCapabilities.value?.resources
@@ -144,9 +157,12 @@ const daeCaps = computed<Caps>(() => {
   }
 })
 
-const soft = computed<Caps>(() =>
-  activeBackend.value?.type === 'dae' ? daeCaps.value : clashCaps.value,
-)
+const soft = computed<Caps>(() => {
+  if (activeBackend.value?.type === 'dae') return daeCaps.value
+  if (core.value === Core.Concord) return concordCaps.value
+
+  return clashCaps.value
+})
 
 export const can = (cap: Cap): boolean => {
   if (!activeBackend.value) return false

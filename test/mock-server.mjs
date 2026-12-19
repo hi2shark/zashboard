@@ -127,6 +127,7 @@ export const createMockServer = async ({
   nodes = 60,
   connections = 300,
   providers: providerCount = 4,
+  core = 'mihomo',
 } = {}) => {
   const fixture = buildFixture({ groups, nodes, connections, providers: providerCount })
   const { proxies, providers, nodeNames, activeConnections } = fixture
@@ -146,7 +147,7 @@ export const createMockServer = async ({
     mode: 'rule',
     'log-level': 'info',
     'allow-lan': false,
-    tun: { enable: false, stack: 'gVisor' },
+    tun: core === 'concord' ? { enable: false } : { enable: false, stack: 'gVisor' },
     'mode-list': ['rule', 'global', 'direct'],
   }
 
@@ -196,6 +197,7 @@ export const createMockServer = async ({
       return json(res, control)
     }
 
+    if (pathname === '/') return json(res, { hello: core })
     if (pathname === '/version') return json(res, { version: 'v1.19.0', meta: true })
     if (pathname === '/configs') {
       // 跟 mihomo 的 PATCH 一样:没送到的字段保持原样,tun 里的子字段也是

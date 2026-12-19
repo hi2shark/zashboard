@@ -20,6 +20,8 @@ import './http'
 
 export const fetchClashVersion = () => axios.get<{ version: string }>('/version')
 
+export const fetchClashHelloAPI = () => axios.get<{ hello?: string }>('/', { timeout: 3000 })
+
 export const fetchProxiesAPI = () => {
   return axios.get<{ proxies: Record<string, Proxy> }>('/proxies')
 }

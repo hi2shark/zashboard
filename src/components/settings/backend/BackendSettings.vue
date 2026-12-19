@@ -69,6 +69,7 @@
       <div class="settings-section-label">{{ $t('settingsSectionNetworkListening') }}</div>
       <div class="settings-grid">
         <SettingItem
+          v-if="showPorts"
           :setting-key="k.ports"
           class="py-3"
         >
@@ -223,6 +224,7 @@ const canShowTunStack = computed(
   () =>
     !!configs.value?.tun?.stack && isVisibleTunStack.value && !activeBackend.value?.disableTunMode,
 )
+const showPorts = computed(() => isVisiblePorts.value && can('configPorts'))
 
 const hasVisibleActions = computed(() =>
   backendActions.value.some((action) => isSettingVisible(action.key)),
@@ -248,7 +250,7 @@ const hasVisibleNetworkSettings = computed(
   () =>
     can('configPatch') &&
     !!configs.value &&
-    (isVisiblePorts.value ||
+    (showPorts.value ||
       (!!configs.value.tun && canShowTunMode.value) ||
       canShowTunStack.value ||
       isVisibleAllowLan.value),
@@ -256,6 +258,7 @@ const hasVisibleNetworkSettings = computed(
 const hasVisibleUpgradeSettings = computed(
   () =>
     can('configPatch') &&
+    can('coreUpdateCheck') &&
     !!configs.value &&
     !activeBackend.value?.disableUpgradeCore &&
     (isVisibleCheckUpgrade.value || (checkUpgradeCore.value && isVisibleAutoUpgrade.value)),

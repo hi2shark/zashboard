@@ -1,6 +1,7 @@
 <template>
   <div class="flex items-center gap-1 overflow-hidden">
     <img
+      v-if="coreBrand.logo"
       :src="coreBrand.logo"
       class="h-4 w-4 rounded-xs"
     />
