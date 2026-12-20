@@ -7,7 +7,7 @@ import {
 } from '@/assembly/proxies'
 import { GLOBAL, PROXY_TAB_TYPE } from '@/constant'
 import { isHiddenGroup } from '@/helper'
-import { proxiesTabShow } from '@/store/proxies'
+import { hiddenGroupMap, proxiesTabShow } from '@/store/proxies'
 import { groupsInActiveFolder, isProxyFolderModeActive } from '@/store/proxy-folders'
 import { displayGlobalByMode, manageHiddenGroup } from '@/store/settings'
 import { isEmpty } from 'lodash'
@@ -36,13 +36,15 @@ const filterProxyGroups = (groups: string[], respectHiddenGroups = true) => {
   return groups.filter(matchesGroup)
 }
 
+const isGlobalMode = () => configs.value?.mode?.toUpperCase() === GLOBAL
+
 const getRenderProxyGroups = () => {
   if (isEmpty(proxyMap.value)) {
     return []
   }
 
   if (displayGlobalByMode.value) {
-    if (configs.value?.mode.toUpperCase() === GLOBAL) {
+    if (isGlobalMode()) {
       return filterProxyGroups(getProxyGroupChains(GLOBAL), false)
     }
 
@@ -50,7 +52,17 @@ const getRenderProxyGroups = () => {
   }
 
   const globalGroups = proxyMap.value[GLOBAL] ? [GLOBAL] : []
-  return filterProxyGroups([...proxyGroupList.value, ...globalGroups])
+  const groups = filterProxyGroups([...proxyGroupList.value, ...globalGroups])
+  if (
+    isGlobalMode() &&
+    !proxySearchKeyword.value &&
+    proxyMap.value[GLOBAL] &&
+    !groups.includes(GLOBAL) &&
+    !Reflect.has(hiddenGroupMap.value, GLOBAL)
+  ) {
+    return [GLOBAL, ...groups]
+  }
+  return groups
 }
 
 const getRenderProxyProviders = () => {
@@ -82,5 +94,7 @@ export const renderProxiesPageItems = computed(() => {
   if (!isProxyFolderModeActive.value) return groups
   const filter = groupsInActiveFolder.value
   if (!filter) return groups
-  return groups.filter((name) => filter.has(name))
+  return groups.filter(
+    (name) => filter.has(name) || (isGlobalMode() && !proxySearchKeyword.value && name === GLOBAL),
+  )
 })

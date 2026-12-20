@@ -17,7 +17,13 @@ const CORS = {
   'access-control-allow-methods': '*',
 }
 
-const buildFixture = ({ groups, nodes, connections, providers: providerCount }) => {
+const buildFixture = ({
+  groups,
+  nodes,
+  connections,
+  providers: providerCount,
+  core = 'mihomo',
+}) => {
   const now = new Date().toISOString()
   const nodeNames = Array.from({ length: nodes }, (_, i) => `Node-${String(i).padStart(3, '0')} 🇭🇰`)
   const groupNames = Array.from({ length: groups }, (_, i) => `Group-${String(i).padStart(3, '0')}`)
@@ -58,6 +64,7 @@ const buildFixture = ({ groups, nodes, connections, providers: providerCount }) 
     all: [...groupNames, ...nodeNames, 'DIRECT', 'REJECT'],
     history: [],
     alive: true,
+    hidden: core === 'concord',
   }
 
   const providers = {}
@@ -128,8 +135,9 @@ export const createMockServer = async ({
   connections = 300,
   providers: providerCount = 4,
   core = 'mihomo',
+  mode = 'rule',
 } = {}) => {
-  const fixture = buildFixture({ groups, nodes, connections, providers: providerCount })
+  const fixture = buildFixture({ groups, nodes, connections, providers: providerCount, core })
   const { proxies, providers, nodeNames, activeConnections } = fixture
 
   /*
@@ -144,7 +152,7 @@ export const createMockServer = async ({
     port: 7890,
     'socks-port': 7891,
     'mixed-port': 7890,
-    mode: 'rule',
+    mode,
     'log-level': 'info',
     'allow-lan': false,
     tun: core === 'concord' ? { enable: false } : { enable: false, stack: 'gVisor' },

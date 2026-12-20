@@ -61,6 +61,35 @@ const CASES = [
   },
 ]
 
+const GLOBAL_VISIBILITY_CASES = [
+  {
+    name: 'global mode shows GLOBAL',
+    mode: 'global',
+    groups: 3,
+    visible: true,
+  },
+  {
+    name: 'global mode shows GLOBAL in a non-all folder',
+    mode: 'global',
+    groups: 25,
+    folderActiveId: 'builtin-strategy',
+    visible: true,
+  },
+  {
+    name: 'rule mode hides GLOBAL',
+    mode: 'rule',
+    groups: 3,
+    visible: false,
+  },
+  {
+    name: 'explicit user hide wins in global mode',
+    mode: 'global',
+    groups: 3,
+    hiddenGroups: { GLOBAL: true },
+    visible: false,
+  },
+]
+
 const assets = await serveDirectory(DIST_DIR)
 const debuggingPort = await findFreePort()
 const chrome = await launchChrome({ port: debuggingPort })
@@ -122,9 +151,112 @@ const runCase = async ({ core, present, absent }) => {
   }
 }
 
+const runGlobalVisibilityCase = async ({
+  name,
+  mode,
+  groups,
+  folderActiveId,
+  hiddenGroups,
+  visible,
+}) => {
+  const mock = await createMockServer({ core: 'concord', mode, groups, nodes: 2, connections: 0 })
+  const page = await browser.newPage()
+
+  try {
+    const backend = {
+      uuid: 'concord-global-visibility',
+      type: 'clash',
+      protocol: 'http',
+      host: '127.0.0.1',
+      port: String(mock.port),
+      password: '',
+      secondaryPath: '',
+      label: 'test',
+    }
+    const storedSettings = {
+      'setup/api-list': JSON.stringify([backend]),
+      'setup/active-uuid': backend.uuid,
+    }
+
+    if (folderActiveId) {
+      storedSettings['config/proxy-folders'] = JSON.stringify({
+        folders: [
+          {
+            id: folderActiveId,
+            name: 'folder_builtin_strategy',
+            order: 0,
+            rules: [{ type: 'auto', value: 'hasGroup' }],
+            manualIncludes: [],
+          },
+        ],
+        activeId: folderActiveId,
+        seeded: true,
+      })
+    }
+
+    if (hiddenGroups) {
+      storedSettings['config/hidden-group-map'] = JSON.stringify(hiddenGroups)
+    }
+
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {
+      source: `localStorage.clear();
+        ${Object.entries(storedSettings)
+          .map(
+            ([key, value]) =>
+              `localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(value)});`,
+          )
+          .join('\n        ')}`,
+    })
+    await page.goto(`${assets.url}/#/proxies`)
+
+    const hasGlobalGroup = () =>
+      page.evaluate(`Boolean(document.querySelector('[data-group-name="GLOBAL"]'))`)
+    const hasProxyCard = () =>
+      page.evaluate(`Boolean(document.querySelector('[data-proxy-page-item]'))`)
+
+    if (visible) {
+      assert.notEqual(
+        await waitFor(hasGlobalGroup, { timeout: 30000 }),
+        null,
+        `concord: ${name}: GLOBAL 没有显示`,
+      )
+    } else {
+      assert.notEqual(
+        await waitFor(hasProxyCard, { timeout: 30000 }),
+        null,
+        `concord: ${name}: 代理页没有加载`,
+      )
+      await sleep(300)
+      assert.equal(await hasGlobalGroup(), false, `concord: ${name}: GLOBAL 不应显示`)
+    }
+
+    if (folderActiveId) {
+      assert.notEqual(
+        await waitFor(
+          () =>
+            page.evaluate(
+              `Boolean(document.querySelector('.overflow-y-scroll .sticky.overlay-glass'))`,
+            ),
+          { timeout: 10000 },
+        ),
+        null,
+        `concord: ${name}: 文件夹模式没有自动启用`,
+      )
+    }
+
+    console.log(`✓ concord: ${name}`)
+  } finally {
+    await page.close()
+    await mock.close()
+  }
+}
+
 try {
   for (const testCase of CASES) {
     await runCase(testCase)
+  }
+  for (const testCase of GLOBAL_VISIBILITY_CASES) {
+    await runGlobalVisibilityCase(testCase)
   }
   console.log('CONCORD_CHECK_OK')
 } finally {
