@@ -141,6 +141,11 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
         label: 'autoUpgradeCore',
         section: 'settingsSectionCoreUpdates',
       },
+      {
+        key: `${SETTINGS_MENU_KEY.backend}.customCoreUpdateCheckUrl`,
+        label: 'customCoreUpdateCheckUrl',
+        section: 'settingsSectionCoreUpdates',
+      },
     ],
   },
   {

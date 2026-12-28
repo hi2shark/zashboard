@@ -136,6 +136,7 @@ export const createMockServer = async ({
   providers: providerCount = 4,
   core = 'mihomo',
   mode = 'rule',
+  coreUpdateAssets = [],
 } = {}) => {
   const fixture = buildFixture({ groups, nodes, connections, providers: providerCount, core })
   const { proxies, providers, nodeNames, activeConnections } = fixture
@@ -144,8 +145,15 @@ export const createMockServer = async ({
    * 两个可在运行时改的开关,verify 会用到:
    * - stableLatency:关掉「每次拉 /proxies 都换一批延迟」,这样测速时新写进去的值才好辨认;
    * - latencyDelayMs:让单节点测速慢一点,才采得到「乐观写入」的中间态。
+   * - coreUpdateAssets:核心更新检查地址用例返回的 release 资产列表。
    */
-  const control = { stableLatency: false, latencyDelayMs: 0, latencyValue: 999 }
+  const control = {
+    stableLatency: false,
+    latencyDelayMs: 0,
+    latencyValue: 999,
+    coreUpdateAssets,
+    coreUpdateRequests: 0,
+  }
   let fetchCount = 0
 
   const configs = {
@@ -203,6 +211,11 @@ export const createMockServer = async ({
     if (pathname === '/__mock/control') {
       Object.assign(control, await readBody(req))
       return json(res, control)
+    }
+
+    if (pathname === '/__mock/core-update') {
+      control.coreUpdateRequests += 1
+      return json(res, { assets: control.coreUpdateAssets })
     }
 
     if (pathname === '/') return json(res, { hello: core })
@@ -317,6 +330,7 @@ export const createMockServer = async ({
     ...fixture,
     url: `http://127.0.0.1:${actualPort}`,
     port: actualPort,
+    control,
     close: () =>
       new Promise((resolve) => {
         for (const socket of liveSockets) socket.destroy()

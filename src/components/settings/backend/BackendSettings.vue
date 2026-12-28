@@ -141,6 +141,25 @@
             type="checkbox"
           />
         </SettingItem>
+        <SettingItem
+          :setting-key="k.customCoreUpdateCheckUrl"
+          :when="checkUpgradeCore"
+          class="settings-dependent-item max-sm:flex-col max-sm:items-start! max-sm:py-3"
+        >
+          <div class="setting-item-label">
+            {{ $t('customCoreUpdateCheckUrl') }}
+            <QuestionMarkCircleIcon
+              class="h-4 w-4 cursor-pointer"
+              @mouseenter="showTip($event, $t('customCoreUpdateCheckUrlTip'))"
+            />
+          </div>
+          <TextInput
+            v-model="customCoreUpdateCheckUrl"
+            class="w-full flex-2"
+            :clearable="true"
+            :placeholder="coreUpdateCheckUrl"
+          />
+        </SettingItem>
       </div>
     </template>
 
@@ -186,9 +205,10 @@
 import { can } from '@/assembly/backend'
 import { daeCapabilities } from '@/assembly/capabilities'
 import { configs, updateConfigs } from '@/assembly/config'
-import { coreBrand, isCoreUpdateAvailable } from '@/assembly/version'
+import { coreBrand, coreUpdateCheckUrl, isCoreUpdateAvailable } from '@/assembly/version'
 import BackendVersion from '@/components/common/BackendVersion.vue'
 import SelectInput, { type SelectOption } from '@/components/common/SelectInput.vue'
+import TextInput from '@/components/common/TextInput.vue'
 import BackendPortsGrid from '@/components/settings/backend/BackendPortsGrid.vue'
 import BackendSwitch from '@/components/settings/backend/BackendSwitch.vue'
 import DaeGeoDataPanel from '@/components/dae/DaeGeoDataPanel.vue'
@@ -197,14 +217,17 @@ import DnsDiagnostics from '@/components/settings/backend/DnsDiagnostics.vue'
 import SettingItem from '@/components/settings/SettingItem.vue'
 import { backendActions } from '@/helper/backend-actions'
 import { useIsSettingVisible } from '@/composables/use-setting-visibility'
+import { useTooltip } from '@/composables/use-tooltip'
 import { isSettingVisible } from '@/helper/settings'
 import { BACKEND_ITEM_KEYS } from '@/config/settings-items'
 import { TUN_STACK } from '@/constant'
 import { notifyRequestError } from '@/helper/request-error'
-import { autoUpgradeCore, checkUpgradeCore } from '@/store/settings'
+import { autoUpgradeCore, checkUpgradeCore, customCoreUpdateCheckUrl } from '@/store/settings'
 import { activeBackend } from '@/store/setup'
+import { QuestionMarkCircleIcon } from '@heroicons/vue/24/outline'
 import { computed } from 'vue'
 
+const { showTip } = useTooltip()
 const k = BACKEND_ITEM_KEYS
 
 const isVisibleBackendSwitch = useIsSettingVisible(k.backend)
@@ -214,6 +237,7 @@ const isVisibleTunStack = useIsSettingVisible(k.tunStack)
 const isVisibleAllowLan = useIsSettingVisible(k.allowLan)
 const isVisibleCheckUpgrade = useIsSettingVisible(k.checkCoreUpgrade)
 const isVisibleAutoUpgrade = useIsSettingVisible(k.autoUpgradeCore)
+const isVisibleCustomCoreUpdateCheckUrl = useIsSettingVisible(k.customCoreUpdateCheckUrl)
 const isVisibleDnsQuery = useIsSettingVisible(k.DNSQuery)
 const isVisibleDaeRuntime = useIsSettingVisible(k.daeRuntime)
 const isVisibleDaeGeoData = useIsSettingVisible(k.daeGeoData)
@@ -261,7 +285,9 @@ const hasVisibleUpgradeSettings = computed(
     can('coreUpdateCheck') &&
     !!configs.value &&
     !activeBackend.value?.disableUpgradeCore &&
-    (isVisibleCheckUpgrade.value || (checkUpgradeCore.value && isVisibleAutoUpgrade.value)),
+    (isVisibleCheckUpgrade.value ||
+      (checkUpgradeCore.value &&
+        (isVisibleAutoUpgrade.value || isVisibleCustomCoreUpdateCheckUrl.value))),
 )
 const hasVisibleItems = computed(
   () =>

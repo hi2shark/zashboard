@@ -4,10 +4,15 @@ import MetacubexLogo from '@/assets/images/metacubex.jpg'
 import { MIHOMO, MIHOMO_CHANNEL } from '@/constant'
 import { fetchWithLocalCache } from '@/helper/cache'
 import { getRequestErrorMessage } from '@/helper/request-error'
-import { autoUpgradeCore, autoUpgradeDashboard, checkUpgradeCore } from '@/store/settings'
+import {
+  autoUpgradeCore,
+  autoUpgradeDashboard,
+  checkUpgradeCore,
+  customCoreUpdateCheckUrl,
+} from '@/store/settings'
 import { activeBackend } from '@/store/setup'
 import type { Backend } from '@/types'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { can, core, Core, resetCore } from './backend'
 import { fetchCapabilities, resetCapabilities } from './capabilities'
 import { driver } from './driver'
@@ -66,6 +71,12 @@ export const mihomo = computed<[MIHOMO, string] | undefined>(() => {
   }
 })
 
+export const coreUpdateCheckUrl = computed(
+  () =>
+    customCoreUpdateCheckUrl.value.trim() ||
+    MIHOMO_CHANNEL[mihomo.value?.[0] ?? MIHOMO.Meta].check_update_url,
+)
+
 export const restartCore = () => driver().system.restartCore()
 
 export const upgradeCore = (channel: 'release' | 'alpha' | 'auto') =>
@@ -117,11 +128,9 @@ const probeBackendVersion = async (backend: Backend) => {
     message: '',
   }
 
-  if (!can('coreUpdateCheck') || !checkUpgradeCore.value || backend.disableUpgradeCore) return
+  const available = await refreshCoreUpdateAvailability()
 
-  isCoreUpdateAvailable.value = await fetchIsCoreUpdateAvailable()
-
-  if (isCoreUpdateAvailable.value && autoUpgradeCore.value) {
+  if (available && autoUpgradeCore.value) {
     upgradeCore('auto').catch(() => {})
   }
 }
@@ -151,12 +160,58 @@ export const probeActiveBackend = () => {
 const fetchIsCoreUpdateAvailable = async () => {
   const versionNumber = mihomo.value?.[1] ?? version.value
   const { assets } = await fetchWithLocalCache<{ assets: { name: string }[] }>(
-    MIHOMO_CHANNEL[mihomo.value?.[0] ?? MIHOMO.Meta].check_update_url,
+    coreUpdateCheckUrl.value,
     versionNumber,
   )
 
   return !assets.some(({ name }) => name.includes(versionNumber))
 }
+
+let coreUpdateCheckSequence = 0
+let coreUpdateRefreshTimer: ReturnType<typeof setTimeout> | undefined
+
+const refreshCoreUpdateAvailability = async (): Promise<boolean | null> => {
+  const sequence = ++coreUpdateCheckSequence
+  const backend = activeBackend.value
+
+  isCoreUpdateAvailable.value = false
+
+  if (
+    !backend ||
+    !can('coreUpdateCheck') ||
+    !checkUpgradeCore.value ||
+    backend.disableUpgradeCore
+  ) {
+    return false
+  }
+
+  try {
+    const available = await fetchIsCoreUpdateAvailable()
+
+    if (sequence !== coreUpdateCheckSequence || activeBackend.value?.uuid !== backend.uuid) {
+      return null
+    }
+
+    isCoreUpdateAvailable.value = available
+
+    return available
+  } catch {
+    if (sequence === coreUpdateCheckSequence && activeBackend.value?.uuid === backend.uuid) {
+      isCoreUpdateAvailable.value = false
+    }
+
+    return null
+  }
+}
+
+watch(customCoreUpdateCheckUrl, () => {
+  coreUpdateCheckSequence += 1
+  isCoreUpdateAvailable.value = false
+  clearTimeout(coreUpdateRefreshTimer)
+  coreUpdateRefreshTimer = setTimeout(() => {
+    refreshCoreUpdateAvailability().catch(() => {})
+  }, 500)
+})
 
 export const checkUIUpdate = async () => {
   const { tag_name } = await fetchWithLocalCache<{ tag_name: string }>(

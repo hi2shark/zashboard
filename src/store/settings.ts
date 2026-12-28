@@ -192,6 +192,7 @@ export const dashboardTransparent = useStorage('config/dashboard-transparent', 9
 export const autoUpgradeDashboard = useStorage('config/auto-upgrade', false)
 export const checkUpgradeCore = useStorage('config/check-upgrade-core', true)
 export const autoUpgradeCore = useStorage('config/auto-upgrade-core', false)
+export const customCoreUpdateCheckUrl = useStorage('config/custom-core-update-check-url', '')
 export const swipeInPages = useStorage('config/swipe-in-pages', true)
 export const swipeInTabs = useStorage('config/swipe-in-tabs', false)
 export const disablePullToRefresh = useStorage('config/disable-pull-to-refresh', true)

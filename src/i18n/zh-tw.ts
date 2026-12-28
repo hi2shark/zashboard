@@ -190,6 +190,9 @@ const zhTW: LANG_MESSAGE = {
   checkCoreUpgrade: '檢查核心升級',
   autoUpgradeDashboard: '自動升級面板',
   autoUpgradeCore: '自動升級核心',
+  customCoreUpdateCheckUrl: '核心更新檢查地址',
+  customCoreUpdateCheckUrlTip:
+    '留空時使用預設地址。這裡僅影響更新提醒，不會改變核心的實際升級行為。',
   secondaryPath: '二級路徑',
   secondaryPathTip: '如果有的話以/開頭，沒有則留空不填',
   logRetentionLimit: '日誌保留條數',

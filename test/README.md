@@ -110,10 +110,12 @@ pnpm test:concord
 脚本分别用 `core: 'concord'` 和默认 mihomo 的假后端打开 `#/settings?section=backend`，按 `data-setting-key` 断言：
 
 - Concord 显示核心链接，保留 reload/update configs、更新 Geo、flush DNS/fake-IP、TUN 与 allow-lan；
-- Concord 不显示核心升级、重启、端口编辑、核心更新检查，也不显示它没有的 TUN stack；
-- mihomo 的升级、重启、端口编辑、核心更新检查与 TUN stack 入口仍在。
+- Concord 不显示核心升级、重启、端口编辑、核心更新检查、自定义核心更新检查地址，也不显示它没有的 TUN stack；
+- mihomo 的升级、重启、端口编辑、核心更新检查、自定义核心更新检查地址与 TUN stack 入口仍在。
 
 `mock-server.mjs` 的 `/version` 对两种核心都返回 mihomo 形状，因此测试同时覆盖了「识别不靠 `/version`」这一点。
+
+自定义核心更新检查地址用例通过 mock 的 `/__mock/core-update` 返回可控的 release JSON，验证自定义地址被实际请求、资产不含当前版本时显示提醒、资产含当前版本时提醒消失，以及修改地址后自动重新检查。
 
 ## 真实核心检查：`node test/core-check.mjs`
 
@@ -145,7 +147,7 @@ node test/mock-server.mjs --groups 150 --nodes 60 --conns 300 --port 9999
 它实现了面板会用到的那部分 Clash API:`/version` `/configs` `/proxies` `/providers/proxies`
 `/rules`、`/`（`hello`，默认为 mihomo）、测速端点,以及 `/connections` `/traffic` `/memory` 三个 WebSocket。
 另外有个 `/__mock/control`,`verify.mjs` 用它在运行时改测速端点的行为(固定延迟值、故意变慢),
-好采到「乐观写入」的中间态。
+好采到「乐观写入」的中间态；`/__mock/core-update` 则模拟核心 Release 的资产列表，供核心更新提醒用例使用。
 
 ## 目录
 

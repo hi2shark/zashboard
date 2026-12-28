@@ -190,6 +190,9 @@ const zh: LANG_MESSAGE = {
   checkCoreUpgrade: '检查核心升级',
   autoUpgradeDashboard: '自动升级面板',
   autoUpgradeCore: '自动升级核心',
+  customCoreUpdateCheckUrl: '核心更新检查地址',
+  customCoreUpdateCheckUrlTip:
+    '留空时使用默认地址。这里仅影响更新提醒，不会改变核心的实际升级行为。',
   secondaryPath: '二级路径',
   secondaryPathTip: '如果有的话以/开头，没有则留空不填',
   logRetentionLimit: '日志保留条数',

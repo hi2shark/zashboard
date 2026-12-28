@@ -52,6 +52,7 @@ const CONCORD_ABSENT = [
   'tunStack',
   'checkCoreUpgrade',
   'autoUpgradeCore',
+  'customCoreUpdateCheckUrl',
 ]
 
 if (!KINDS.includes(kind)) throw new Error('--kind 必须是 concord 或 mihomo')
@@ -257,6 +258,10 @@ try {
     check(
       'mihomo 的核心操作仍可用',
       (await waitFor(() => hasSetting('upgradeCore'), { timeout: 10000 })) !== null,
+    )
+    check(
+      'mihomo 的自定义核心更新检查地址可见',
+      (await waitFor(() => hasSetting('customCoreUpdateCheckUrl'), { timeout: 10000 })) !== null,
     )
   }
 

@@ -38,6 +38,7 @@ const CASES = [
       'tunStack',
       'checkCoreUpgrade',
       'autoUpgradeCore',
+      'customCoreUpdateCheckUrl',
     ],
   },
   {
@@ -49,6 +50,7 @@ const CASES = [
       'ports',
       'tunStack',
       'checkCoreUpgrade',
+      'customCoreUpdateCheckUrl',
       'reloadConfigs',
       'updateConfigs',
       'updateGeoDatabase',
@@ -251,6 +253,106 @@ const runGlobalVisibilityCase = async ({
   }
 }
 
+const runCustomCoreUpdateCase = async () => {
+  const mock = await createMockServer({
+    core: 'mihomo',
+    groups: 2,
+    nodes: 2,
+    connections: 0,
+    coreUpdateAssets: [{ name: 'mihomo-v1.20.0' }],
+  })
+  const page = await browser.newPage()
+
+  try {
+    const backend = {
+      uuid: 'mihomo-custom-update',
+      type: 'clash',
+      protocol: 'http',
+      host: '127.0.0.1',
+      port: String(mock.port),
+      password: '',
+      secondaryPath: '',
+      label: 'test',
+    }
+    const customUrl = `${mock.url}/__mock/core-update?case=outdated`
+    const storedSettings = {
+      'setup/api-list': JSON.stringify([backend]),
+      'setup/active-uuid': backend.uuid,
+      'config/check-upgrade-core': 'true',
+      'config/custom-core-update-check-url': customUrl,
+    }
+    const inputSelector = `${settingKey('customCoreUpdateCheckUrl')} input`
+
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {
+      source: `localStorage.clear();
+        ${Object.entries(storedSettings)
+          .map(
+            ([key, value]) =>
+              `localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(value)});`,
+          )
+          .join('\n        ')}`,
+    })
+    await page.goto(`${assets.url}/#/settings?section=backend`)
+
+    const hasIndicator = () =>
+      page.evaluate(
+        `Boolean(document.querySelector('[data-setting-key="backendSettings.backendSwitch"] .indicator-item'))`,
+      )
+    const hasSetting = (key) =>
+      page.evaluate(`Boolean(document.querySelector(${JSON.stringify(settingKey(key))}))`)
+
+    assert.notEqual(
+      await waitFor(() => hasSetting('customCoreUpdateCheckUrl'), { timeout: 30000 }),
+      null,
+      'mihomo: 缺少自定义核心更新检查地址设置',
+    )
+    assert.notEqual(
+      await waitFor(
+        () =>
+          page.evaluate(
+            `document.querySelector(${JSON.stringify(inputSelector)})?.value === ${JSON.stringify(customUrl)}`,
+          ),
+        { timeout: 10000 },
+      ),
+      null,
+      'mihomo: 自定义核心更新检查地址没有回填',
+    )
+    assert.notEqual(
+      await waitFor(hasIndicator, { timeout: 30000 }),
+      null,
+      'mihomo: 自定义更新检查地址的提醒没有显示',
+    )
+    assert.ok(mock.control.coreUpdateRequests >= 1, 'mihomo: 没有请求自定义核心更新检查地址')
+
+    const requestCount = mock.control.coreUpdateRequests
+    mock.control.coreUpdateAssets = [{ name: 'mihomo-v1.19.0' }]
+    const nextUrl = `${mock.url}/__mock/core-update?case=current`
+
+    await page.evaluate(`(() => {
+      const input = document.querySelector(${JSON.stringify(inputSelector)})
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, ${JSON.stringify(nextUrl)})
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+
+    assert.notEqual(
+      await waitFor(() => mock.control.coreUpdateRequests > requestCount, { timeout: 10000 }),
+      null,
+      'mihomo: 修改自定义地址后没有重新检查',
+    )
+    assert.notEqual(
+      await waitFor(async () => !(await hasIndicator()), { timeout: 10000 }),
+      null,
+      'mihomo: 已是最新版本时提醒没有消失',
+    )
+
+    console.log('✓ mihomo: 自定义核心更新检查地址')
+  } finally {
+    await page.close()
+    await mock.close()
+  }
+}
+
 try {
   for (const testCase of CASES) {
     await runCase(testCase)
@@ -258,6 +360,7 @@ try {
   for (const testCase of GLOBAL_VISIBILITY_CASES) {
     await runGlobalVisibilityCase(testCase)
   }
+  await runCustomCoreUpdateCase()
   console.log('CONCORD_CHECK_OK')
 } finally {
   browser.close()

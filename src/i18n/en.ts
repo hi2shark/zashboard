@@ -191,6 +191,9 @@ const en = {
   checkCoreUpgrade: 'Check for core upgrades',
   autoUpgradeDashboard: 'Auto-upgrade dashboard',
   autoUpgradeCore: 'Auto-upgrade core',
+  customCoreUpdateCheckUrl: 'Core update check URL',
+  customCoreUpdateCheckUrlTip:
+    'Leave empty to use the default address. This only affects the update reminder and does not change how the core is upgraded.',
   secondaryPath: 'Secondary path',
   secondaryPathTip: 'If present, start with "/", otherwise leave empty.',
   logRetentionLimit: 'Log retention limit',
