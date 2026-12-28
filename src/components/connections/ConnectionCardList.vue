@@ -41,7 +41,7 @@
 </template>
 
 <script setup lang="ts">
-import { getConnectionDisplayValue } from '@/assembly/connections'
+import { getConnectionDisplayValue, getConnectionKey } from '@/assembly/connections'
 import {
   expandedConnectionCardGroupIds,
   resetConnectionCardGroups,
@@ -115,7 +115,7 @@ const listItems = computed<ConnectionCardListItem[]>(() => {
   if (connectionCardGroupKey.value === null) {
     return renderConnections.value.map((connection) => ({
       type: 'connection',
-      id: `connection:${connection.id}`,
+      id: getConnectionKey(connection),
       connection,
     }))
   }
@@ -137,7 +137,7 @@ const listItems = computed<ConnectionCardListItem[]>(() => {
       header,
       ...group.connections.map((connection): ConnectionCardConnectionItem => ({
         type: 'connection',
-        id: `connection:${connection.id}`,
+        id: getConnectionKey(connection),
         connection,
       })),
     ]

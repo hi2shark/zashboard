@@ -221,6 +221,7 @@ import {
   blockConnectionById,
   disconnectById,
   getConnectionDisplayValue,
+  getConnectionKey,
 } from '@/assembly/connections'
 import { useConnections } from '@/composables/use-connections'
 import {
@@ -283,7 +284,9 @@ import {
   type ExpandedState,
   type GroupingState,
   type Row,
+  type RowModel,
   type SortingState,
+  type Table,
 } from '@tanstack/vue-table'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import dayjs from 'dayjs'
@@ -580,11 +583,46 @@ const columnPinning = useStorage<ColumnPinningState>('config/table-column-pinnin
   right: [],
 })
 
+const getCollisionSafeGroupedRowModel = () => {
+  return <TData,>(table: Table<TData>) => {
+    const getRowModel = getGroupedRowModel<TData>()(table)
+    const safeRowModels = new WeakMap<RowModel<TData>, RowModel<TData>>()
+
+    return () => {
+      const rowModel = getRowModel()
+
+      if (!table.getState().grouping.length) return rowModel
+
+      const cached = safeRowModels.get(rowModel)
+
+      if (cached) return cached
+
+      const visit = (row: Row<TData>, parentId: string | undefined, path: [string, unknown][]) => {
+        row.parentId = parentId
+
+        if (row.getIsGrouped()) {
+          path = [...path, [row.groupingColumnId!, row.groupingValue]]
+          row.id = `group:${JSON.stringify(path)}`
+        }
+
+        row.subRows?.forEach((subRow) => visit(subRow, row.id, path))
+      }
+
+      rowModel.rows.forEach((row) => visit(row, undefined, []))
+      rowModel.rowsById = Object.fromEntries(rowModel.flatRows.map((row) => [row.id, row]))
+      safeRowModels.set(rowModel, rowModel)
+
+      return rowModel
+    }
+  }
+}
+
 const tanstackTable = useVueTable({
   get data() {
     return renderConnections.value
   },
   columns,
+  getRowId: (connection) => getConnectionKey(connection),
   columnResizeMode: 'onChange',
   columnResizeDirection: 'ltr',
   state: {
@@ -658,7 +696,7 @@ const tanstackTable = useVueTable({
     }
   },
   getSortedRowModel: getSortedRowModel(),
-  getGroupedRowModel: getGroupedRowModel(),
+  getGroupedRowModel: getCollisionSafeGroupedRowModel(),
   getExpandedRowModel: getExpandedRowModel(),
   getCoreRowModel: getCoreRowModel(),
 })
@@ -674,6 +712,7 @@ const rowVirtualizerOptions = computed(() => {
     getScrollElement: () => parentRef.value,
     estimateSize: () => (tableSize.value === TABLE_SIZE.LARGE ? 40 : 36),
     overscan: 24,
+    getItemKey: (index: number) => rows.value[index]?.id ?? index,
   }
 })
 
@@ -744,6 +783,14 @@ const DRAG_THRESHOLD = Math.pow(3, 2)
 
 const handleMouseDown = (e: MouseEvent) => {
   if (e.button !== 0) return
+
+  if (
+    e.target instanceof Element &&
+    e.target.closest('button, a, input, select, textarea, [role="button"]')
+  ) {
+    return
+  }
+
   isMouseDown.value = true
   e.preventDefault()
 }

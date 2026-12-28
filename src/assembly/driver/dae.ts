@@ -409,6 +409,29 @@ const toChainNames = (connection: DaeConnection) => {
   return connection.chain.map(displayName).reverse()
 }
 
+const FALLBACK_START_CACHE_LIMIT = 2000
+const fallbackStartById = new Map<string, string>()
+
+const getFallbackStart = (id: string) => {
+  const cached = fallbackStartById.get(id)
+
+  if (cached) {
+    // Keep live flows recent enough that churn cannot evict their lifecycle.
+    fallbackStartById.delete(id)
+    fallbackStartById.set(id, cached)
+    return cached
+  }
+
+  const start = new Date().toISOString()
+
+  fallbackStartById.set(id, start)
+  if (fallbackStartById.size > FALLBACK_START_CACHE_LIMIT) {
+    fallbackStartById.delete(fallbackStartById.keys().next().value!)
+  }
+
+  return start
+}
+
 const toRawConnection = (
   connection: DaeConnection,
   network: 'tcp' | 'udp',
@@ -424,7 +447,9 @@ const toRawConnection = (
     chains: toChainNames(connection),
     rule: connection.rule_expression || '',
     rulePayload: connection.rule_expression || '',
-    start: connection.started_at || new Date().toISOString(),
+    // A missing timestamp must not change on every poll, otherwise the shared
+    // connection reconciler would treat one live flow as a new lifecycle.
+    start: connection.started_at || getFallbackStart(connection.id),
     source: connection.src || '',
     destination,
     destinationPort,
@@ -738,6 +763,7 @@ const resetSession = () => {
   probeStamps.length = 0
   nameById.clear()
   runtimeSample.value = undefined
+  fallbackStartById.clear()
   daeGroupDetails.value = []
   daeNodeList.value = []
   daeProviderList.value = []

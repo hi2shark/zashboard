@@ -179,6 +179,12 @@ try {
     JSON.stringify(rule).includes('example.com'),
   )
   check('/connections 可读取', typeof (await apiJson('/connections')).connections === 'object')
+  const deletedConnections = await apiFetch('/connections', { method: 'DELETE' })
+  check(
+    '/connections 可删除',
+    deletedConnections.ok && deletedConnections.status >= 200 && deletedConnections.status < 300,
+    `HTTP ${deletedConnections.status}`,
+  )
 
   await apiFetch('/proxies/Selector', {
     method: 'PUT',

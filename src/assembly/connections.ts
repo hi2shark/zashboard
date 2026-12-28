@@ -7,7 +7,7 @@ import type { Connection } from '@/types'
 import { watchOnce } from '@vueuse/core'
 import dayjs from 'dayjs'
 import * as ipaddr from 'ipaddr.js'
-import { ref, shallowRef, watch } from 'vue'
+import { ref, shallowRef, toRaw, watch } from 'vue'
 import { driver, type ConnectionAccessor, type ConnectionsFilter } from './driver'
 
 export type ConnectionDisplayOptions = {
@@ -24,6 +24,37 @@ export const uploadTotal = ref(0)
 export const isPaused = ref(false)
 
 export const connectionAccessor = (): ConnectionAccessor => driver().connections.accessor
+
+const connectionKeys = new WeakMap<Connection, string>()
+let connectionKeySequence = 0
+
+// Matched snapshots transfer this key to their fresh object, keeping UI identity
+// stable without mutating the object currently displayed by a paused view.
+export const getConnectionKey = (connection: Connection) => {
+  const rawConnection = toRaw(connection)
+  let key = connectionKeys.get(rawConnection)
+
+  if (!key) {
+    key = `connection:${connection.id}:${++connectionKeySequence}`
+    connectionKeys.set(rawConnection, key)
+  }
+
+  return key
+}
+
+const getConnectionIdentity = (connection: Connection, accessor: ConnectionAccessor) =>
+  JSON.stringify([connection.id, accessor.start(connection)])
+
+const isSameConnection = (
+  previous: Connection,
+  connection: Connection,
+  accessor: ConnectionAccessor,
+) =>
+  accessor.start(previous) === accessor.start(connection) &&
+  accessor.download(connection) >= accessor.download(previous) &&
+  accessor.upload(connection) >= accessor.upload(previous) &&
+  accessor.sourceIP(previous) === accessor.sourceIP(connection) &&
+  accessor.sourcePort(previous) === accessor.sourcePort(connection)
 
 export const disconnectById = (id: string) => driver().connections.disconnect(id)
 
@@ -50,36 +81,67 @@ export const initConnections = () => {
     }
 
     const currentMap = new Map<string, Connection>()
+    const replaced: Connection[] = []
     const active = payload.connections.map((raw) => {
       const connection = raw as Connection
       const previous = previousMap.get(connection.id)
+      const sameConnection = previous ? isSameConnection(previous, connection, accessor) : false
+      let downloadSpeed = 0
+      let uploadSpeed = 0
 
-      connection.downloadSpeed = previous
-        ? accessor.download(connection) - accessor.download(previous)
-        : 0
-      connection.uploadSpeed = previous
-        ? accessor.upload(connection) - accessor.upload(previous)
-        : 0
+      if (previous && sameConnection) {
+        downloadSpeed = accessor.download(connection) - accessor.download(previous)
+        uploadSpeed = accessor.upload(connection) - accessor.upload(previous)
+      }
+
+      const current = connection
+
+      if (previous && sameConnection) {
+        connectionKeys.set(toRaw(current), getConnectionKey(previous))
+      } else if (previous) {
+        replaced.push(previous)
+      }
+
+      current.downloadSpeed = downloadSpeed
+      current.uploadSpeed = uploadSpeed
 
       previousMap.delete(connection.id)
-      currentMap.set(connection.id, connection)
-      return connection
+      currentMap.set(connection.id, current)
+      return current
     })
 
-    const closed = Array.from(previousMap.values())
+    const closed = replaced.concat(Array.from(previousMap.values()))
     previousMap = currentMap
 
     if (isPaused.value) return
 
     activeConnections.value = active
 
-    const known = new Set(closedConnections.value.map((connection) => connection.id))
-    const reported = (payload.closed ?? []).filter(
-      (connection) => !known.has(connection.id) && !currentMap.has(connection.id),
-    ) as Connection[]
-    const batch = closed.concat(
-      reported.filter((connection) => !closed.some((item) => item.id === connection.id)),
-    )
+    let batch = closed
+
+    if (payload.closed?.length) {
+      const known = new Set(
+        closedConnections.value.map((connection) => getConnectionIdentity(connection, accessor)),
+      )
+      const currentIdentities = new Set(
+        active.map((connection) => getConnectionIdentity(connection, accessor)),
+      )
+      const reported = ((payload.closed ?? []) as Connection[]).filter(
+        (connection) =>
+          !known.has(getConnectionIdentity(connection, accessor)) &&
+          !currentIdentities.has(getConnectionIdentity(connection, accessor)),
+      )
+      batch = closed.concat(
+        reported.filter(
+          (connection) =>
+            !closed.some(
+              (item) =>
+                getConnectionIdentity(item, accessor) ===
+                getConnectionIdentity(connection, accessor),
+            ),
+        ),
+      )
+    }
 
     if (batch.length > 0) {
       closedConnections.value = closedConnections.value.concat(batch).slice(-500)

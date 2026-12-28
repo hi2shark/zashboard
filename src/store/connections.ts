@@ -25,7 +25,7 @@ import {
 } from '@/helper'
 import { toSearchRegex } from '@/helper/search'
 import type { Connection } from '@/types'
-import { computed, ref } from 'vue'
+import { computed, ref, toRaw } from 'vue'
 import {
   connectionCardLines,
   connectionTableColumns,
@@ -102,10 +102,12 @@ export const connections = computed(() => {
     : closedConnections.value.concat(activeConnections.value)
 })
 
-const closedConnectionIds = computed(() => new Set(closedConnections.value.map((conn) => conn.id)))
+const closedConnectionInstances = computed(
+  () => new WeakSet(closedConnections.value.map((connection) => toRaw(connection))),
+)
 
 export const isClosedConnection = (connection: Connection) =>
-  closedConnectionIds.value.has(connection.id)
+  closedConnectionInstances.value.has(toRaw(connection))
 
 const filterConnections = (items: readonly Connection[]) => {
   const searchRegex = toSearchRegex(connectionFilter.value)

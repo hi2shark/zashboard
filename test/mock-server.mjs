@@ -139,13 +139,16 @@ export const createMockServer = async ({
   coreUpdateAssets = [],
 } = {}) => {
   const fixture = buildFixture({ groups, nodes, connections, providers: providerCount, core })
-  const { proxies, providers, nodeNames, activeConnections } = fixture
+  const { proxies, providers, nodeNames, groupNames, activeConnections } = fixture
 
   /*
-   * 两个可在运行时改的开关,verify 会用到:
+   * 可在运行时改的状态:
    * - stableLatency:关掉「每次拉 /proxies 都换一批延迟」,这样测速时新写进去的值才好辨认;
    * - latencyDelayMs:让单节点测速慢一点,才采得到「乐观写入」的中间态。
    * - coreUpdateAssets:核心更新检查地址用例返回的 release 资产列表。
+   * - connectionDeleteStatus:DELETE /connections 的失败状态(0 表示 204 成功);
+   * - connectionDeleteRequests:记录每个 DELETE 的 path、解码后的 id 和响应状态;
+   * - connectionTickEnabled:是否保留 /connections WebSocket 每秒推送。
    */
   const control = {
     stableLatency: false,
@@ -153,8 +156,71 @@ export const createMockServer = async ({
     latencyValue: 999,
     coreUpdateAssets,
     coreUpdateRequests: 0,
+    connectionDeleteStatus: 0,
+    connectionDeleteRequests: [],
+    connectionTickEnabled: true,
   }
   let fetchCount = 0
+  let connectionStart = Date.now()
+
+  // 同一毫秒内重启/替换也要有不同的 start,前端才能区分复用 id 的新旧生命周期。
+  const nextConnectionStart = () => {
+    connectionStart = Math.max(Date.now(), connectionStart + 1)
+    return new Date(connectionStart).toISOString()
+  }
+
+  /*
+   * mock.setActiveConnections(connections):替换当前活跃连接,克隆并刷新每个对象的 start。
+   * mock.createConnections(count, { startId = 1, metadata = {} } = {}):
+   *   生成 count 条完整连接,id 为 String(startId + index),metadata 覆盖默认值。
+   * mock.sendConnectionsSnapshot():立刻向已连接的 /connections WebSocket 推送当前状态。
+   * 正常 WS 仍然只在连接建立后的第一个 1s tick 发首帧,便于覆盖页面的等待逻辑。
+   */
+  const setActiveConnections = (connections) => {
+    const replacements = connections.map((connection) => ({
+      ...connection,
+      ...(connection.metadata ? { metadata: { ...connection.metadata } } : {}),
+      start: nextConnectionStart(),
+    }))
+
+    activeConnections.splice(0, activeConnections.length, ...replacements)
+    return activeConnections
+  }
+
+  const createConnections = (count, { startId = 1, metadata = {} } = {}) => {
+    if (!Number.isInteger(count) || count < 0) {
+      throw new TypeError('createConnections(count) requires a non-negative integer')
+    }
+    if (!Number.isInteger(startId)) {
+      throw new TypeError('createConnections startId must be an integer')
+    }
+
+    return setActiveConnections(
+      Array.from({ length: count }, (_, index) => {
+        const id = String(startId + index)
+
+        return {
+          id,
+          metadata: {
+            network: 'tcp',
+            type: 'HTTP',
+            sourceIP: '192.168.1.2',
+            destinationIP: '1.1.1.1',
+            sourcePort: String(10000 + index),
+            destinationPort: '443',
+            host: `connection-${id}.example`,
+            process: 'chrome',
+            ...metadata,
+          },
+          upload: 1000 * index,
+          download: 5000 * index,
+          chains: [nodeNames[index % nodeNames.length], groupNames[index % groupNames.length]],
+          rule: 'DomainSuffix',
+          rulePayload: 'example.com',
+        }
+      }),
+    )
+  }
 
   const configs = {
     port: 7890,
@@ -270,11 +336,88 @@ export const createMockServer = async ({
       return json(res, {})
     }
 
+    if (pathname === '/connections' && req.method === 'DELETE') {
+      const status = Number(control.connectionDeleteStatus) || 0
+      const request = {
+        method: 'DELETE',
+        path: pathname,
+        id: null,
+        status: status || 204,
+        at: new Date().toISOString(),
+      }
+      control.connectionDeleteRequests.push(request)
+
+      if (status) {
+        return res
+          .writeHead(status, { 'content-type': 'application/json', ...CORS })
+          .end(JSON.stringify({ message: `mock connection DELETE failed: ${status}` }))
+      }
+
+      activeConnections.splice(0)
+      res.writeHead(204, CORS)
+      return res.end()
+    }
+
+    const connectionMatch = pathname.match(/^\/connections\/([^/]+)$/)
+
+    if (connectionMatch && req.method === 'DELETE') {
+      const id = decodeURIComponent(connectionMatch[1])
+      const status = Number(control.connectionDeleteStatus) || 0
+      const request = {
+        method: 'DELETE',
+        path: pathname,
+        id,
+        status: status || 204,
+        at: new Date().toISOString(),
+      }
+      control.connectionDeleteRequests.push(request)
+
+      if (status) {
+        return res
+          .writeHead(status, { 'content-type': 'application/json', ...CORS })
+          .end(JSON.stringify({ message: `mock connection DELETE failed: ${status}` }))
+      }
+
+      const index = activeConnections.findIndex((connection) => connection.id === id)
+
+      if (index !== -1) activeConnections.splice(index, 1)
+      res.writeHead(204, CORS)
+      return res.end()
+    }
+
     return json(res, {})
   })
 
   // 关服务时要主动断掉这些长连接,否则 server.close() 会一直等着它们
   const liveSockets = new Set()
+  const connectionSockets = new Set()
+  let connectionTick = 0
+
+  const sendConnectionsSnapshot = () => {
+    if (!connectionSockets.size) return
+
+    connectionTick++
+    const payload = websocketFrame(
+      JSON.stringify({
+        downloadTotal: 1e9 + connectionTick * 1e6,
+        uploadTotal: 1e8,
+        memory: 1e8,
+        connections: activeConnections.map((connection) => ({
+          ...connection,
+          download: connection.download + connectionTick * 1000,
+          upload: connection.upload + connectionTick * 100,
+        })),
+      }),
+    )
+
+    for (const socket of connectionSockets) {
+      try {
+        socket.write(payload)
+      } catch {
+        connectionSockets.delete(socket)
+      }
+    }
+  }
 
   server.on('upgrade', (req, socket) => {
     liveSockets.add(socket)
@@ -289,37 +432,32 @@ export const createMockServer = async ({
     )
 
     const { pathname } = new URL(req.url, 'http://localhost')
-    let tick = 0
+    const isConnections = pathname.startsWith('/connections')
+
+    if (isConnections) connectionSockets.add(socket)
     const timer = setInterval(() => {
-      tick++
       try {
-        if (pathname.startsWith('/connections')) {
-          socket.write(
-            websocketFrame(
-              JSON.stringify({
-                downloadTotal: 1e9 + tick * 1e6,
-                uploadTotal: 1e8,
-                memory: 1e8,
-                connections: activeConnections.map((connection) => ({
-                  ...connection,
-                  download: connection.download + tick * 1000,
-                  upload: connection.upload + tick * 100,
-                })),
-              }),
-            ),
-          )
+        if (isConnections) {
+          if (control.connectionTickEnabled) sendConnectionsSnapshot()
         } else if (pathname.startsWith('/traffic')) {
           socket.write(websocketFrame(JSON.stringify({ up: 1e6, down: 5e6 })))
         } else if (pathname.startsWith('/memory')) {
           socket.write(websocketFrame(JSON.stringify({ inuse: 1e8, oslimit: 0 })))
         }
       } catch {
+        connectionSockets.delete(socket)
         clearInterval(timer)
       }
     }, 1000)
 
-    socket.on('close', () => clearInterval(timer))
-    socket.on('error', () => clearInterval(timer))
+    socket.on('close', () => {
+      connectionSockets.delete(socket)
+      clearInterval(timer)
+    })
+    socket.on('error', () => {
+      connectionSockets.delete(socket)
+      clearInterval(timer)
+    })
   })
 
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
@@ -331,6 +469,9 @@ export const createMockServer = async ({
     url: `http://127.0.0.1:${actualPort}`,
     port: actualPort,
     control,
+    setActiveConnections,
+    createConnections,
+    sendConnectionsSnapshot,
     close: () =>
       new Promise((resolve) => {
         for (const socket of liveSockets) socket.destroy()

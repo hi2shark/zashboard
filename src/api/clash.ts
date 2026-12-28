@@ -99,7 +99,7 @@ export const updateRuleProviderAPI = (name: string) => {
 }
 
 export const disconnectClashByIdAPI = (id: string) => {
-  return axios.delete(`/connections/${id}`)
+  return axios.delete(`/connections/${encodeURIComponent(id)}`)
 }
 
 export const disconnectAllClashAPI = () => {
@@ -279,7 +279,7 @@ export const flushSmartGroupWeightsAPI = () => {
 }
 
 export const blockConnectionByIdAPI = (id: string) => {
-  return axios.delete(`/connections/smart/${id}`)
+  return axios.delete(`/connections/smart/${encodeURIComponent(id)}`)
 }
 
 export const fetchHonkStatsAPI = () => axios.get<HonkStats>('/stats')

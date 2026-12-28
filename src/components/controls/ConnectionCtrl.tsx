@@ -20,6 +20,7 @@ import {
   hasExpandedConnectionCardGroups,
   toggleAllConnectionCardGroups,
 } from '@/helper/connection-card-groups'
+import { getRequestErrorMessage, notifyRequestError } from '@/helper/request-error'
 import {
   connectionCardGroupKey,
   connectionFilter,
@@ -48,6 +49,7 @@ import {
   WrenchScrewdriverIcon,
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
+import pLimit from 'p-limit'
 import { defineComponent, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -60,7 +62,9 @@ import TableSettings from '../settings/connections/TableSettings.vue'
 import ConnectionTabs from './ConnectionTabs.vue'
 import SourceIPFilter from './SourceIPFilter.vue'
 
-const handlerClickCloseAll = () => {
+const CLOSE_CONCURRENCY = 8
+
+const handlerClickCloseAll = async () => {
   const targets = renderConnections.value.filter((conn) => !isClosedConnection(conn))
 
   if (!targets.length) {
@@ -68,7 +72,7 @@ const handlerClickCloseAll = () => {
   }
 
   if (targets.length === activeConnections.value.length) {
-    disconnectAll()
+    disconnectAll().catch(notifyRequestError)
     return
   }
 
@@ -80,13 +84,24 @@ const handlerClickCloseAll = () => {
     !connectionFilter.value &&
     !quickFilterEnabled.value
   ) {
-    disconnectAll({ src: sourceIPs[0] })
+    disconnectAll({ src: sourceIPs[0] }).catch(notifyRequestError)
     return
   }
 
-  targets.forEach((conn) => {
-    disconnectById(conn.id)
-  })
+  const limit = pLimit(CLOSE_CONCURRENCY)
+  const results = await Promise.allSettled(
+    targets.map((conn) => limit(() => disconnectById(conn.id))),
+  )
+  const failures = results.filter((result) => result.status === 'rejected')
+
+  if (failures.length > 0) {
+    const first = failures[0] as PromiseRejectedResult
+
+    notifyRequestError(
+      new Error(`${getRequestErrorMessage(first.reason)} (${failures.length}/${targets.length})`),
+      'connection-batch-close',
+    )
+  }
 }
 
 export default defineComponent({
